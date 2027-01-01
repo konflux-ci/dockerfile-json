@@ -41,6 +41,30 @@ func (e *envGetter) Keys() []string {
 	return keys
 }
 
+// automaticPlatformArgs are resolved in FROM lines without an ARG declaration.
+// https://docs.docker.com/build/building/multi-platform/#automatic-platform-args-in-the-global-scope
+var automaticPlatformArgs = []string{
+	"BUILDPLATFORM",
+	"BUILDOS",
+	"BUILDARCH",
+	"BUILDVARIANT",
+	"TARGETPLATFORM",
+	"TARGETOS",
+	"TARGETARCH",
+	"TARGETVARIANT",
+}
+
+// automaticPlatformArgValues returns the automatic platform args argExp defines.
+func automaticPlatformArgValues(argExp instructions.SingleWordExpander) map[string]string {
+	values := make(map[string]string, len(automaticPlatformArgs))
+	for _, key := range automaticPlatformArgs {
+		if value, err := argExp(key); err == nil {
+			values[key] = value
+		}
+	}
+	return values
+}
+
 type SingleWordExpander instructions.SingleWordExpander
 
 // Use the dockerfile shell lexer to process commands that support variable expansion.
@@ -59,8 +83,10 @@ func (d *Dockerfile) Expand(argExp SingleWordExpander) {
 func (d *Dockerfile) expand(argExp instructions.SingleWordExpander) {
 	lex := shell.NewLex(d.escapeToken)
 
-	metaArgs := d.buildMetaArgs(argExp)
-	metaEnv := &envGetter{envs: metaArgs}
+	// Declared meta args win over the automatic platform args.
+	platformArgs := automaticPlatformArgValues(argExp)
+	metaArgs := d.buildMetaArgs(argExp, platformArgs)
+	metaEnv := &envGetter{envs: metaArgs, args: platformArgs}
 
 	for i, stage := range d.Stages {
 		// ProcessWord errors on malformed shell syntax (unmatched quotes, bad substitutions).
@@ -115,11 +141,11 @@ func (d *Dockerfile) expand(argExp instructions.SingleWordExpander) {
 	}
 }
 
-func (d *Dockerfile) buildMetaArgs(argExp instructions.SingleWordExpander) map[string]string {
+func (d *Dockerfile) buildMetaArgs(argExp instructions.SingleWordExpander, platformArgs map[string]string) map[string]string {
 	lex := shell.NewLex(d.escapeToken)
 
 	metaArgs := make(map[string]string, len(d.MetaArgs))
-	metaEnv := &envGetter{args: metaArgs}
+	metaEnv := &envGetter{envs: metaArgs, args: platformArgs}
 
 	for _, arg := range d.MetaArgs {
 		if val, err := argExp(arg.Key); err == nil {
