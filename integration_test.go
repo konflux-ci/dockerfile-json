@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/containerd/platforms"
 	"github.com/google/go-cmp/cmp"
 )
 
@@ -82,6 +83,39 @@ RUN --security=sandbox echo hi
 			t.Fatalf("expected command to result in ExitError, got %#v", err)
 		}
 	})
+}
+
+// TestAutomaticPlatformArgs checks the automatic platform args resolve without an ARG.
+func TestAutomaticPlatformArgs(t *testing.T) {
+	binaryPath := buildBinary(t, "-tags=dfrunsecurity")
+
+	containerfilePath := writeContainerfile(t, `
+FROM --platform=$BUILDPLATFORM golang:1.22 AS build
+RUN echo hi
+
+FROM --platform=$TARGETPLATFORM alpine:3.20
+RUN echo bye
+	`)
+
+	expected := platforms.Format(platforms.DefaultSpec())
+
+	cmd := exec.Command(binaryPath, "-jsonpath", ".Stages[*].Platform", "-jsonpath-raw", containerfilePath)
+
+	outBytes, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("dockerfile-json failed: %v\nOutput: %s", err, outBytes)
+	}
+
+	platforms := strings.Fields(string(outBytes))
+	if len(platforms) != 2 {
+		t.Fatalf("expected a platform for both stages, got %q", string(outBytes))
+	}
+
+	for i, platform := range platforms {
+		if platform != expected {
+			t.Errorf("stage %d: expected platform %q, got %q", i, expected, platform)
+		}
+	}
 }
 
 // testCase represents a single integration test case
